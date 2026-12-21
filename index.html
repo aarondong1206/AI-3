@@ -125,11 +125,15 @@
       cursor: pointer;
       transition: all 0.15s ease;
       user-select: none;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
     }
-    .btn:hover:not(:disabled) {
-      border-color: var(--primary);
-      color: var(--primary);
-      background: var(--primary-soft);
+    @media (hover: hover) and (pointer: fine) {
+      .btn:hover:not(:disabled) {
+        border-color: var(--primary);
+        color: var(--primary);
+        background: var(--primary-soft);
+      }
     }
     .btn:disabled {
       opacity: 0.45;
@@ -199,9 +203,11 @@
       align-items: center;
       gap: 5px;
     }
-    .tab-btn:hover {
-      border-color: var(--primary);
-      color: var(--primary);
+    @media (hover: hover) and (pointer: fine) {
+      .tab-btn:hover {
+        border-color: var(--primary);
+        color: var(--primary);
+      }
     }
     .tab-btn.active {
       background: var(--primary);
@@ -348,10 +354,14 @@
       line-height: 1.55;
       cursor: pointer;
       transition: all 0.15s ease;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
     }
-    .opt-item:hover:not(:disabled) {
-      border-color: var(--primary);
-      background: var(--primary-soft);
+    @media (hover: hover) and (pointer: fine) {
+      .opt-item:hover:not(:disabled) {
+        border-color: var(--primary);
+        background: var(--primary-soft);
+      }
     }
     .opt-item:disabled {
       cursor: default;
@@ -580,9 +590,11 @@
       justify-content: center;
       transition: all 0.12s;
     }
-    .nav-cell:hover {
-      border-color: var(--primary);
-      color: var(--primary);
+    @media (hover: hover) and (pointer: fine) {
+      .nav-cell:hover {
+        border-color: var(--primary);
+        color: var(--primary);
+      }
     }
     .nav-cell.ok {
       background: var(--success-soft);
@@ -874,15 +886,22 @@
       });
     }
 
+    function shuffleArray(arr) {
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = arr[i];
+        arr[i] = arr[j];
+        arr[j] = tmp;
+      }
+      return arr;
+    }
+
     function rebuildOrder(keepCurrentId) {
-      const list = getFilteredQuestions().map(q => q.id);
+      let list = getFilteredQuestions().map(q => q.id);
       if (state.shuffle) {
-        for (let i = list.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          const tmp = list[i];
-          list[i] = list[j];
-          list[j] = tmp;
-        }
+        const unanswered = list.filter(id => !state.answers[id]);
+        const answered = list.filter(id => !!state.answers[id]);
+        list = [...shuffleArray(unanswered), ...shuffleArray(answered)];
       }
       state.orderIds = list;
       if (keepCurrentId) {
@@ -1068,8 +1087,19 @@
       document.getElementById("btnNext").addEventListener("click", () => goStep(1));
     }
 
-    function handleOptionClick(q, key) {
+    let autoNextTimer = null;
+    let lastNavTime = 0;
+
+    function clearAutoNext() {
+      if (autoNextTimer) {
+        clearTimeout(autoNextTimer);
+        autoNextTimer = null;
+      }
+    }
+
+    function handleOptionClick(q, key, fromKeyboard) {
       if (state.answers[q.id]) return;
+      if (!fromKeyboard && Date.now() - lastNavTime < 180) return;
       if (q.type === "multi") {
         const arr = state.pendingMulti[q.id] ? [...state.pendingMulti[q.id]] : [];
         const idx = arr.indexOf(key);
@@ -1083,7 +1113,8 @@
         saveState();
         renderAll();
         if (isCorrect && state.autoNext && state.currentIdx < state.orderIds.length - 1) {
-          setTimeout(() => goStep(1), 650);
+          clearAutoNext();
+          autoNextTimer = setTimeout(() => goStep(1), 650);
         }
       }
     }
@@ -1099,14 +1130,20 @@
       saveState();
       renderAll();
       if (isCorrect && state.autoNext && state.currentIdx < state.orderIds.length - 1) {
-        setTimeout(() => goStep(1), 800);
+        clearAutoNext();
+        autoNextTimer = setTimeout(() => goStep(1), 800);
       }
     }
 
     function goStep(delta) {
+      clearAutoNext();
       const next = state.currentIdx + delta;
       if (next >= 0 && next < state.orderIds.length) {
         state.currentIdx = next;
+        lastNavTime = Date.now();
+        if (document.activeElement && typeof document.activeElement.blur === "function") {
+          document.activeElement.blur();
+        }
         saveState();
         renderAll();
       }
@@ -1132,7 +1169,12 @@
         btn.textContent = state.filter === "all" ? (idx + 1) : q.num;
         btn.title = `${typeMeta(q.type).label} #${q.num}`;
         btn.addEventListener("click", () => {
+          clearAutoNext();
           state.currentIdx = idx;
+          lastNavTime = Date.now();
+          if (document.activeElement && typeof document.activeElement.blur === "function") {
+            document.activeElement.blur();
+          }
           saveState();
           renderAll();
         });
@@ -1141,10 +1183,16 @@
       grid.innerHTML = "";
       grid.appendChild(frag);
 
-      // Keep current cell visible
+      // Keep current cell visible inside nav-grid only (avoid scrolling mobile viewport)
       const curCell = grid.querySelector(".nav-cell.current");
       if (curCell) {
-        curCell.scrollIntoView({ block: "nearest" });
+        const cellTop = curCell.offsetTop - grid.offsetTop;
+        const cellBottom = cellTop + curCell.offsetHeight;
+        if (cellTop < grid.scrollTop) {
+          grid.scrollTop = cellTop - 6;
+        } else if (cellBottom > grid.scrollTop + grid.clientHeight) {
+          grid.scrollTop = cellBottom - grid.clientHeight + 6;
+        }
       }
     }
 
@@ -1157,8 +1205,10 @@
     // Bind global controls
     document.querySelectorAll("#filterTabs .tab-btn").forEach(btn => {
       btn.addEventListener("click", () => {
+        clearAutoNext();
         state.filter = btn.dataset.filter;
         state.currentIdx = 0;
+        lastNavTime = Date.now();
         rebuildOrder(null);
         saveState();
         renderAll();
@@ -1166,10 +1216,12 @@
     });
 
     document.getElementById("btnShuffle").addEventListener("click", () => {
+      clearAutoNext();
       state.shuffle = !state.shuffle;
       state.currentIdx = 0;
+      lastNavTime = Date.now();
       rebuildOrder(null);
-      showToast(state.shuffle ? "已切换为随机刷题" : "已切换为顺序刷题");
+      showToast(state.shuffle ? "已切换为随机刷题（未做题优先）" : "已切换为顺序刷题");
       renderAll();
     });
 
@@ -1250,13 +1302,13 @@
       } else if (!rec) {
         const k = e.key.toUpperCase();
         if (q.type === "judge") {
-          if (k === "1" || k === "T" || k === "Y") handleOptionClick(q, "√");
-          if (k === "2" || k === "F" || k === "N") handleOptionClick(q, "×");
+          if (k === "1" || k === "T" || k === "Y") handleOptionClick(q, "√", true);
+          if (k === "2" || k === "F" || k === "N") handleOptionClick(q, "×", true);
         } else {
           const mapNum = { "1": "A", "2": "B", "3": "C", "4": "D", "5": "E" };
           const optKey = mapNum[k] || k;
           if (q.options.some(o => o.key === optKey)) {
-            handleOptionClick(q, optKey);
+            handleOptionClick(q, optKey, true);
           }
         }
       }
